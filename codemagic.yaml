@@ -1,0 +1,38 @@
+workflows:
+  bejo-owner-ios:
+    name: Bejo Owner - unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Prepare Bejo platforms and Flutter dependencies
+        script: |
+          set -e
+          cd mobile
+          node platforms.mjs
+      - name: Build Bejo Owner for iPhone
+        script: |
+          set -e
+          cd mobile
+          url="${BEJO_API_URL%/}"
+          case "$url" in
+            "") echo "Build only. Default API points to the Android emulator."
+                flutter build ios --release --no-codesign ;;
+            https://*/v1) flutter build ios --release --no-codesign --dart-define="API=$url" ;;
+            *) echo "BEJO_API_URL must use HTTPS and end with /v1"; exit 1 ;;
+          esac
+      - name: Package and verify unsigned IPA
+        script: |
+          set -e
+          cd mobile/build/ios/iphoneos
+          test -x Runner.app/Runner
+          test "$(plutil -extract CFBundleDisplayName raw Runner.app/Info.plist)" = "Bejo Owner"
+          mkdir Payload
+          mv Runner.app Payload/
+          zip -qry -9 FlutterIpaExport.ipa Payload
+          unzip -tq FlutterIpaExport.ipa
+    artifacts:
+      - mobile/build/ios/iphoneos/FlutterIpaExport.ipa
