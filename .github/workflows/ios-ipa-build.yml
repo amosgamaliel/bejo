@@ -1,19 +1,23 @@
-name: iOS-ipa-build
+name: Bejo Owner - iOS IPA
 
 on:
   workflow_dispatch:
     inputs:
       api_url:
-        description: 'URL API Bejo untuk iPhone, termasuk /v1 (opsional untuk uji build)'
+        description: 'URL HTTPS API termasuk /v1. Kosongkan untuk memakai variabel BEJO_API_URL.'
         required: false
         type: string
+      publish_release:
+        description: 'Publikasikan IPA unsigned ke Release v1.0 dan timpa file lama'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-ios:
-    name: 🎉 iOS Build
+    name: Bejo Owner (iOS 15+, unsigned)
     runs-on: macos-latest
     defaults:
       run:
@@ -25,7 +29,9 @@ jobs:
         with:
           channel: stable
 
-      - name: Prepare platforms and fetch Flutter dependencies
+      # platforms.mjs sets the Owner display name, photo permission and iOS
+      # deployment target, then runs flutter pub get.
+      - name: Prepare Bejo platforms and dependencies
         run: node platforms.mjs
 
       - run: pod repo update
@@ -33,13 +39,17 @@ jobs:
 
       - name: Build Bejo Owner
         env:
-          API_URL: ${{ inputs.api_url }}
+          API_URL: ${{ inputs.api_url || vars.BEJO_API_URL }}
         run: |
+          API_URL="${API_URL%/}"
           args=()
-          if [[ -n "$API_URL" ]]; then
+          if [[ -z "$API_URL" ]]; then
+            echo "::warning::IPA hanya untuk uji build. API default mengarah ke emulator Android."
+          elif [[ "$API_URL" =~ ^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?/v1$ ]]; then
             args+=("--dart-define=API=$API_URL")
           else
-            echo "::warning::Default API is for the Android emulator only."
+            echo "::error::Gunakan URL HTTPS API yang berakhir dengan /v1."
+            exit 1
           fi
           flutter build ios --release --no-codesign "${args[@]}"
 
@@ -47,6 +57,7 @@ jobs:
         working-directory: mobile/build/ios/iphoneos
         run: |
           test -x Runner.app/Runner
+          test "$(plutil -extract CFBundleDisplayName raw Runner.app/Info.plist)" = "Bejo Owner"
           mkdir Payload
           mv Runner.app Payload/
           zip -qry -9 FlutterIpaExport.ipa Payload
@@ -59,10 +70,11 @@ jobs:
           if-no-files-found: error
 
       - name: Upload binaries to release
+        if: inputs.publish_release
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: mobile/build/ios/iphoneos/FlutterIpaExport.ipa
           tag: v1.0
           overwrite: true
-          body: "This is first release"
+          body: "Bejo Owner untuk iOS 15 ke atas. IPA belum ditandatangani."
