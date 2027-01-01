@@ -1,0 +1,68 @@
+name: iOS-ipa-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: 'URL API Bejo untuk iPhone, termasuk /v1 (opsional untuk uji build)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: 🎉 iOS Build
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: mobile
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Prepare platforms and fetch Flutter dependencies
+        run: node platforms.mjs
+
+      - run: pod repo update
+        working-directory: mobile/ios
+
+      - name: Build Bejo Owner
+        env:
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          args=()
+          if [[ -n "$API_URL" ]]; then
+            args+=("--dart-define=API=$API_URL")
+          else
+            echo "::warning::Default API is for the Android emulator only."
+          fi
+          flutter build ios --release --no-codesign "${args[@]}"
+
+      - name: Package and verify unsigned IPA
+        working-directory: mobile/build/ios/iphoneos
+        run: |
+          test -x Runner.app/Runner
+          mkdir Payload
+          mv Runner.app Payload/
+          zip -qry -9 FlutterIpaExport.ipa Payload
+          unzip -tq FlutterIpaExport.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bejo-Owner-unsigned
+          path: mobile/build/ios/iphoneos/FlutterIpaExport.ipa
+          if-no-files-found: error
+
+      - name: Upload binaries to release
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: mobile/build/ios/iphoneos/FlutterIpaExport.ipa
+          tag: v1.0
+          overwrite: true
+          body: "This is first release"

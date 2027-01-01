@@ -1,0 +1,16 @@
+.env
+node_modules/
+dist/
+.dart_tool/
+build/
+*.jks
+*.p8
+*.env
+GoogleService-Info.plist
+google-services.json
+android/local.properties
+ios/Pods/
+*.dump
+
+Referensi/
+RIWAYAT-CHAT.md

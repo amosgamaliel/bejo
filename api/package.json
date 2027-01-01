@@ -1,0 +1,30 @@
+{
+  "name": "bejo-api",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit false --outDir dist",
+    "start": "npm run build && node dist/main.js",
+    "test": "npm run build && node dist/test.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-express": "^11",
+    "@nestjs/swagger": "^11",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "prisma": "6.19.0",
+    "@prisma/client": "6.19.0",
+    "@aws-sdk/client-s3": "^3",
+    "@aws-sdk/s3-request-presigner": "^3",
+    "firebase-admin": "^13",
+    "tsx": "^4",
+    "typescript": "^5",
+    "@types/node": "^24",
+    "exceljs": "^4",
+    "pdfkit": "^0.17",
+    "@types/pdfkit": "^0.17",
+    "prettier": "^3",
+    "@electric-sql/pglite": "^0.3"
+  }
+}

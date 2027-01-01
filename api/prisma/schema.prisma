@@ -1,0 +1,39 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+model Entry {
+ id String @id
+ kind String
+ branch String
+ date String
+ version Int
+ data Json
+ @@index([kind, branch, date])
+}
+model Change {
+ key String @id
+ entry String
+ version Int
+ actor String
+ reason String
+ at DateTime @default(now())
+ snapshot Json
+ @@index([entry, version])
+}
+model Session {
+ token String @id
+ userId String
+ expires DateTime
+ push String?
+}
+model Attachment {
+ id String @id
+ branch String
+ actor String
+ mime String
+ at DateTime @default(now())
+}
