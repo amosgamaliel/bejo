@@ -38,6 +38,7 @@ class Editor extends StatefulWidget {
 class _Editor extends State<Editor> {
   Store get s => widget.s;
   String get k => widget.kind;
+  bool get owner => s.owner;
   bool get old => widget.entry != null;
   bool get locked => !owner && old;
   late J b, d;
@@ -83,6 +84,7 @@ class _Editor extends State<Editor> {
       'version': 0,
       if (old) ...clone(widget.entry),
     };
+    b.remove('reason');
     if (widget.draft.isNotEmpty) {
       b = widget.draft;
       d = b['data'];
@@ -174,19 +176,12 @@ class _Editor extends State<Editor> {
 
   Future<void> send() async {
     await save();
-    for (final x in [d, ...d['expenses'] ?? []]) {
-      if (x['photo'] != null) {
-        x['file'] = await s.upload(widget.branch, x['photo']);
-        x.remove('photo');
-        await save();
-      }
-    }
-    await s.request(k, b);
+    s.demo.submit(k, b, s.account);
     await s.save(widget.keyId, {});
     await s.reload();
     if (mounted) {
       Navigator.pop(context);
-      toast(context, 'Tersimpan di server');
+      toast(context, 'Tersimpan dalam simulasi');
     }
   }
 
@@ -223,7 +218,6 @@ class _Editor extends State<Editor> {
             ? NumberFormat.decimalPattern('id_ID').format(x[key])
             : x[key]?.toString() ?? '',
         inputFormatters: rupiah ? [_RupiahInput()] : null,
-        obscureText: key == 'password',
         keyboardType: number
             ? TextInputType.numberWithOptions(signed: key == 'adjust')
             : TextInputType.text,
@@ -306,14 +300,6 @@ class _Editor extends State<Editor> {
     children: [
       if (x['photo'] != null)
         Image.memory(base64Decode(x['photo']), height: 100),
-      if (x['file'] != null)
-        TextButton(
-          onPressed: () => run(() async {
-            final res = await s.request('attachments/${x['file']}');
-            await launchUrl(Uri.parse(res['url']));
-          }),
-          child: const Text('Buka lampiran'),
-        ),
       if (!viewOnly)
         OutlinedButton.icon(
           onPressed: () => run(() async {
@@ -349,13 +335,6 @@ class _Editor extends State<Editor> {
       field(d, 'name', 'Nama'),
       if (k == 'users') ...[
         field(d, 'login', 'Nama pengguna', lock: old),
-        field(
-          d,
-          'password',
-          old
-              ? 'Kata sandi baru (opsional)'
-              : 'Kata sandi • minimal 10 karakter',
-        ),
         SwitchListTile(
           value: d['active'],
           onChanged: (v) => setState(() => d['active'] = v),
@@ -1354,7 +1333,7 @@ class _Editor extends State<Editor> {
                 TextButton(
                   onPressed: () => run(() async {
                     await save();
-                    if (c.mounted) toast(c, 'Draf tersimpan di perangkat');
+                    if (c.mounted) toast(c, 'Draf tersimpan untuk sesi ini');
                   }),
                   child: const Text('Simpan draf'),
                 ),

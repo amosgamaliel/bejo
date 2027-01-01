@@ -1,38 +1,25 @@
 import 'dart:convert';
-import 'dart:async';
-import 'dart:io';
-
+import 'package:excel/excel.dart' as xl;
+import 'package:pdf/widgets.dart' as pw;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:sqflite_sqlcipher/sqflite.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 part 'editor.dart';
 part 'showroom_card.dart';
 part 'daily_trend.dart';
+part 'demo.dart';
 
 typedef J = Map<String, dynamic>;
 const green = Color(0xff006451),
     ink = Color(0xff132f32),
     paper = Color(0xfff4f6f3),
     lime = Color(0xffdafa9c);
-const uuid = Uuid(), secure = FlutterSecureStorage();
-const api = String.fromEnvironment(
-  'API',
-  defaultValue: 'http://10.0.2.2:3000/v1',
-);
-const push = bool.fromEnvironment('PUSH');
-final owner = Platform.isIOS;
+const uuid = Uuid();
 String money(dynamic n) => n == null
     ? 'Belum lengkap'
     : 'Rp${NumberFormat.decimalPattern("id_ID").format(n)}';
@@ -47,10 +34,7 @@ DateTime now([String? zone]) => DateTime.now().toUtc().add(
   ),
 );
 J clone(dynamic v) => jsonDecode(jsonEncode(v));
-String error(Object e) =>
-    e is SocketException || e is http.ClientException || e is TimeoutException
-    ? 'Koneksi terputus. Coba lagi saat online.'
-    : e.toString().replaceFirst('Exception: ', '');
+String error(Object e) => e.toString().replaceFirst('Exception: ', '');
 void toast(BuildContext c, String s) {
   if (c.mounted)
     ScaffoldMessenger.of(c)
@@ -59,13 +43,15 @@ void toast(BuildContext c, String s) {
 }
 
 class Store extends ChangeNotifier {
-  late Database db;
+  final demo = Demo();
+  bool get owner => account['role'] == 'owner';
+  final drafts = <String, J>{};
   J account = {}, cache = {}, board = {};
-  String message = '', filter = '';
+  String filter = '';
   int period = 0;
   static const customPeriod = 5;
   DateTimeRange? customRange;
-  bool loading = false, offline = false;
+
   String get user => account['id'] ?? '';
   List rows(String kind) => cache[kind] ?? [];
   J branch(String id) => rows(
@@ -86,177 +72,41 @@ class Store extends ChangeNotifier {
     return 'from=${day(custom?.start ?? start)}&to=${day(custom?.end ?? end)}&branch=${Uri.encodeComponent(filter)}';
   }
 
-  Future<void> init() async {
-    var key = await secure.read(key: 'db') ?? uuid.v4() + uuid.v4();
-    await secure.write(key: 'db', value: key);
-    db = await openDatabase(
-      'bejo.db',
-      password: key,
-      version: 1,
-      onCreate: (d, v) =>
-          d.execute('CREATE TABLE kv (id TEXT PRIMARY KEY, val TEXT)'),
-    );
-    account = jsonDecode(await secure.read(key: 'session') ?? '{}');
-    if (user != '') {
-      cache = await read('cache');
-      board = cache['board'] ?? {};
-      unawaited(reload());
-      unawaited(register());
-    }
-  }
-
-  Future<J> read(String id) async {
-    final a = await db.query('kv', where: 'id=?', whereArgs: ['$user/$id']);
-    return a.isEmpty ? {} : jsonDecode(a.first['val'] as String);
-  }
-
-  Future<void> save(String id, J data) => db.insert('kv', {
-    'id': '$user/$id',
-    'val': jsonEncode(data),
-  }, conflictAlgorithm: ConflictAlgorithm.replace);
-  Map<String, String> get headers => {
-    'Authorization': 'Bearer ${account["token"]}',
-  };
-  Future<dynamic> request(String path, [J? body]) async {
-    final uri = Uri.parse('$api/$path');
-    final r =
-        await (body == null
-                ? http.get(uri, headers: headers)
-                : http.post(
-                    uri,
-                    headers: {...headers, 'Content-Type': 'application/json'},
-                    body: jsonEncode(body),
-                  ))
-            .timeout(const Duration(seconds: 18));
-    if (r.statusCode == 401 && user != '')
-      throw Exception(
-        'Sesi habis. Keluar lalu masuk kembali. Draf tetap tersimpan.',
-      );
-    final data = jsonDecode(utf8.decode(r.bodyBytes));
-    if (r.statusCode >= 400)
-      throw Exception(data['message'] ?? 'Permintaan gagal');
-    return data;
-  }
-
-  Future<void> login(String login, String password) async {
-    final result = await request('auth/login', {
-      'login': login.trim(),
-      'password': password,
-    });
-    if ((result['role'] == 'owner') != owner)
-      throw Exception('Gunakan aplikasi sesuai peran Anda');
-    account = result;
-    await secure.write(key: 'session', value: jsonEncode(account));
-    cache = await read('cache');
-    board = cache['board'] ?? {};
-    notifyListeners();
-    await reload();
-    unawaited(register());
-  }
-
-  Future<void> register() async {
-    if (!push || !owner) return;
-    try {
-      await Firebase.initializeApp();
-      final f = FirebaseMessaging.instance;
-      await f.requestPermission();
-      await f.setForegroundNotificationPresentationOptions(
-        alert: true,
-        sound: true,
-      );
-      final token = await f.getToken();
-      if (token != null) await request('auth/push', {'token': token});
-    } catch (e) {
-      message = 'Notifikasi belum aktif';
-      notifyListeners();
-    }
-  }
-
-  Future<void> logout() async {
-    try {
-      await request('auth/logout', {});
-    } catch (_) {}
-    await secure.delete(key: 'session');
-    account = {};
-    cache = {};
-    board = {};
+  Future<void> init() => switchTo(demo.boss);
+  Future<void> switchTo(J person) async {
+    account = person;
     filter = '';
     period = 0;
     customRange = null;
-    message = '';
-    notifyListeners();
+    await reload();
+  }
+
+  Future<J> read(String id) async => clone(drafts['$user/$id'] ?? {});
+  Future<void> save(String id, J data) async {
+    drafts['$user/$id'] = clone(data);
   }
 
   Future<void> reload() async {
-    if (loading || user == '') return;
-    final who = user;
-    loading = true;
+    cache = demo.view(account);
+    board = owner ? demo.dashboard(Uri.splitQueryString(query)) : {};
     notifyListeners();
-    try {
-      final next = <String, dynamic>{};
-      for (final k in [
-        'branches',
-        'menus',
-        'vehicles',
-        'closings',
-        if (owner) ...['users', 'reports/audit', 'dashboard?$query'],
-      ]) {
-        final data = await request(k);
-        if (user != who) return;
-        next[k.startsWith('dashboard') ? 'board' : k] = data;
-      }
-      cache = next;
-      board = next['board'] ?? {};
-      offline = false;
-      message = '';
-      await save('cache', cache);
-    } catch (e) {
-      offline = true;
-      message = error(e);
-    } finally {
-      loading = false;
-      notifyListeners();
-    }
   }
 
   Future<void> export(String type) async {
-    final r = await http.get(
-      Uri.parse('$api/reports/$type?$query'),
-      headers: headers,
-    );
-    if (r.statusCode != 200) throw Exception('Ekspor gagal');
+    final bytes = await report(board, type);
     await SharePlus.instance.share(
       ShareParams(
         files: [
           XFile.fromData(
-            r.bodyBytes,
+            bytes,
             mimeType: type == 'pdf'
                 ? 'application/pdf'
                 : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           ),
         ],
-        fileNameOverrides: ['Bejo.$type'],
+        fileNameOverrides: ['Bejo-Demo.$type'],
       ),
     );
-  }
-
-  Future<String> upload(String branch, String photo) async {
-    final req = http.MultipartRequest(
-      'POST',
-      Uri.parse('$api/attachments/$branch'),
-    )..headers.addAll(headers);
-    req.files.add(
-      http.MultipartFile.fromBytes(
-        'file',
-        base64Decode(photo),
-        filename: 'nota.jpg',
-        contentType: MediaType('image', 'jpeg'),
-      ),
-    );
-    final res = await http.Response.fromStream(await req.send());
-    if (res.statusCode >= 400)
-      throw Exception('Unggah foto gagal. Cek layanan lampiran.');
-    return jsonDecode(res.body)['id'];
   }
 }
 
@@ -314,87 +164,7 @@ class Bejo extends StatelessWidget {
       ),
     ),
     home: Consumer(
-      builder: (c, r, _) =>
-          r.watch(provider).user == '' ? const Login() : const Home(),
-    ),
-  );
-}
-
-class Login extends StatefulWidget {
-  const Login({super.key});
-  @override
-  State<Login> createState() => _Login();
-}
-
-class _Login extends State<Login> {
-  String login = '', pass = '';
-  bool busy = false;
-  @override
-  Widget build(BuildContext c) => Scaffold(
-    backgroundColor: ink,
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.layers_rounded, color: lime, size: 56),
-              const SizedBox(height: 22),
-              const Text(
-                'Bejo',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 48,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -2,
-                ),
-              ),
-              Text(
-                owner ? 'Ruang pemilik' : 'Ruang karyawan',
-                style: const TextStyle(color: lime, fontSize: 18),
-              ),
-              const SizedBox(height: 40),
-              TextField(
-                decoration: const InputDecoration(labelText: 'Nama pengguna'),
-                onChanged: (v) => login = v,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Kata sandi'),
-                onChanged: (v) => pass = v,
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: lime,
-                    foregroundColor: ink,
-                  ),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          setState(() => busy = true);
-                          try {
-                            await ProviderScope.containerOf(
-                              c,
-                              listen: false,
-                            ).read(provider).login(login, pass);
-                          } catch (e) {
-                            if (c.mounted) toast(c, error(e));
-                          } finally {
-                            if (mounted) setState(() => busy = false);
-                          }
-                        },
-                  child: Text(busy ? 'Memeriksa…' : 'Masuk   →'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (c, r, _) => Home(key: ValueKey(r.watch(provider).user)),
     ),
   );
 }
@@ -471,7 +241,39 @@ class Home extends ConsumerStatefulWidget {
 }
 
 class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
+  bool get owner => s.owner;
   int tab = 0;
+  Future<void> roles() async {
+    final choice = await showModalBottomSheet<J>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(
+              title: Text('Simulasi offline'),
+              subtitle: Text(
+                'Data hanya berlaku selama sesi ini. Mulai ulang aplikasi untuk mengembalikan contoh awal.',
+              ),
+            ),
+            for (final p in s.demo.people)
+              ListTile(
+                title: Text(p['name']),
+                subtitle: Text(
+                  p['role'] == 'owner'
+                      ? 'Pemilik'
+                      : s.demo.branchName(p['branch']),
+                ),
+                trailing: p['id'] == s.user ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(c, p),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && choice != null) await s.switchTo(choice);
+  }
+
   final _searchFocus = FocusNode();
   bool get _searching => _searchFocus.hasFocus || vehicleSearch.text.isNotEmpty;
 
@@ -501,7 +303,7 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
   }
 
   late Store s;
-  Timer? timer;
+
   @override
   void initState() {
     super.initState();
@@ -509,17 +311,13 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
       if (mounted) setState(() {});
     });
     WidgetsBinding.instance.addObserver(this);
-    if (owner)
-      timer = Timer.periodic(const Duration(seconds: 30), (_) {
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) s.reload();
-      });
   }
 
   @override
   void dispose() {
     _searchFocus.dispose();
     vehicleSearch.dispose();
-    timer?.cancel();
+
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -655,7 +453,7 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
         children: [
           Expanded(
             child: InkWell(
-              onTap: s.loading ? null : () => _choosePeriod(Store.customPeriod),
+              onTap: () => _choosePeriod(Store.customPeriod),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   vertical: 10,
@@ -685,7 +483,7 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
             ),
           ),
           PopupMenuButton<int>(
-            enabled: !s.loading,
+            enabled: true,
             tooltip: 'Periode cepat',
             onSelected: _choosePeriod,
             icon: const Icon(Icons.expand_more, color: green),
@@ -719,7 +517,7 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
     final from = DateTime.tryParse(s.board['from'] ?? '');
     final to = DateTime.tryParse(s.board['to'] ?? '');
     var range = periods[s.period];
-    if (!s.loading && from != null && to != null) {
+    if (from != null && to != null) {
       final fmt = DateFormat('d MMM', 'id_ID');
       range = from.year != to.year
           ? "${DateFormat('dd/MM/yy').format(from)}–${DateFormat('dd/MM/yy').format(to)}"
@@ -738,10 +536,9 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
     ) => Expanded(
       child: PopupMenuButton<T>(
         tooltip: hint,
-        enabled: !s.loading,
+        enabled: true,
         position: PopupMenuPosition.under,
         onSelected: (value) {
-          if (s.loading) return;
           apply(value);
         },
         itemBuilder: (_) => [
@@ -935,7 +732,7 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
                   : 'Mobil tidak ditemukan. Coba kata lain atau ubah filter status.',
             ),
           ]),
-        for (final e in list) _vehicleTile(e, () => edit(k, e)),
+        for (final e in list) _vehicleTile(e, owner, () => edit(k, e)),
       ] else ...[
         title(filterDates ? 'Laporan dalam periode ini' : 'Semua laporan'),
         if (list.isEmpty) card([const Text('Belum ada transaksi.')]),
@@ -1081,10 +878,10 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
               ),
             ),
             IconButton(
-              tooltip: 'Keluar',
-              onPressed: s.loading ? null : s.logout,
+              tooltip: 'Ganti peran',
+              onPressed: roles,
               icon: const Icon(
-                Icons.logout_rounded,
+                Icons.switch_account_rounded,
                 color: Colors.white70,
                 size: 21,
               ),
@@ -1245,10 +1042,12 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
-          IconButton(
-            onPressed: s.loading ? null : s.reload,
-            icon: const Icon(Icons.refresh),
+          TextButton.icon(
+            onPressed: roles,
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Demo'),
           ),
+          IconButton(onPressed: s.reload, icon: const Icon(Icons.refresh)),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -1268,12 +1067,6 @@ class _Home extends ConsumerState<Home> with WidgetsBindingObserver {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            if (s.loading) const LinearProgressIndicator(),
-            if (s.message != '')
-              card([
-                Text(s.message),
-                if (s.offline) const Text('Menampilkan data tersimpan.'),
-              ], color: const Color(0xffffedcd)),
             if (owner && (tab == 0 || tab == 3)) ...[
               _dashboardFilters(),
               const SizedBox(height: 8),

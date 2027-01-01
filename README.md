@@ -1,3 +1,11 @@
+## Branch demo-offline
+
+Aplikasi langsung membuka dashboard pemilik. Tekan **Demo** untuk berpindah ke Sari (warung), Bima (showroom), atau kembali ke pemilik. Semua peran berbagi simulasi di perangkat yang sama. Tutup kas hari ini sengaja kosong untuk latihan. Transaksi, foto, dan draf hanya ada dalam memori hingga proses aplikasi berakhir. Berkas PDF atau Excel yang dibagikan tetap ada di tujuan ekspor.
+
+Jalankan `flutter pub get` dan `flutter run` dari `mobile`. Untuk iOS gunakan workflow Codemagic **Bejo Demo Offline - unsigned IPA** di branch ini. Hasilnya `Bejo-Demo.ipa`. Aplikasi tidak membutuhkan server, akun, atau konfigurasi API. Bagian berikut menjelaskan versi utama yang terhubung ke server.
+
+---
+
 # Bejo • Showroom dan warung
 
 Kode sumber MVP untuk satu pemilik, beberapa cabang, dan akun karyawan per cabang. Android membuka Bejo Staff, iOS membuka Bejo Owner. Kedua target dibangun dari satu proyek Flutter. Tidak ada akun atau layanan cloud yang diaktifkan oleh paket ini.

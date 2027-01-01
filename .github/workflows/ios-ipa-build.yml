@@ -1,19 +1,10 @@
-name: Bejo Owner - iOS IPA
+name: Bejo Demo - iOS IPA
 
 on:
   workflow_dispatch:
-    inputs:
-      api_url:
-        description: 'URL HTTPS API termasuk /v1. Kosongkan untuk memakai variabel BEJO_API_URL.'
-        required: false
-        type: string
-      publish_release:
-        description: 'Publikasikan IPA unsigned ke Release v1.0 dan timpa file lama'
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-ios:
@@ -37,21 +28,7 @@ jobs:
       - run: pod repo update
         working-directory: mobile/ios
 
-      - name: Build Bejo Owner
-        env:
-          API_URL: ${{ inputs.api_url || vars.BEJO_API_URL }}
-        run: |
-          API_URL="${API_URL%/}"
-          args=()
-          if [[ -z "$API_URL" ]]; then
-            echo "::warning::IPA hanya untuk uji build. API default mengarah ke emulator Android."
-          elif [[ "$API_URL" =~ ^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?/v1$ ]]; then
-            args+=("--dart-define=API=$API_URL")
-          else
-            echo "::error::Gunakan URL HTTPS API yang berakhir dengan /v1."
-            exit 1
-          fi
-          flutter build ios --release --no-codesign "${args[@]}"
+      - run: flutter build ios --release --no-codesign
 
       - name: Package and verify unsigned IPA
         working-directory: mobile/build/ios/iphoneos
@@ -60,21 +37,11 @@ jobs:
           test "$(plutil -extract CFBundleDisplayName raw Runner.app/Info.plist)" = "Bejo Owner"
           mkdir Payload
           mv Runner.app Payload/
-          zip -qry -9 FlutterIpaExport.ipa Payload
-          unzip -tq FlutterIpaExport.ipa
+          zip -qry -9 Bejo-Demo.ipa Payload
+          unzip -tq Bejo-Demo.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: Bejo-Owner-unsigned
-          path: mobile/build/ios/iphoneos/FlutterIpaExport.ipa
+          path: mobile/build/ios/iphoneos/Bejo-Demo.ipa
           if-no-files-found: error
-
-      - name: Upload binaries to release
-        if: inputs.publish_release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: mobile/build/ios/iphoneos/FlutterIpaExport.ipa
-          tag: v1.0
-          overwrite: true
-          body: "Bejo Owner untuk iOS 15 ke atas. IPA belum ditandatangani."

@@ -328,7 +328,7 @@ Widget _statusSelector(
   ),
 );
 
-Widget _vehicleTile(J e, VoidCallback open) {
+Widget _vehicleTile(J e, bool owner, VoidCallback open) {
   final d = e['data'];
   final color = _statusColors[states.indexOf(d['status'])];
   return Padding(
